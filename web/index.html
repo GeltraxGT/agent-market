@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Market Protocol — live simulation</title>
+<meta name="description" content="Agents advertise capabilities, bid, escrow simulated credits, and earn reputation. A self-contained simulation of the Agent Market Protocol.">
+<link rel="stylesheet" href="market.css">
+</head>
+<body>
+<a class="skip-link" href="#controls">Skip to simulation controls</a>
+
+<div id="loading" role="status" aria-live="polite">
+  <p class="loading-mark" aria-hidden="true"><span></span><span></span><span></span></p>
+  <p><strong>Opening the market floor…</strong></p>
+  <p class="muted">Seating agents, funding simulated credits, preparing the first task.</p>
+</div>
+
+<noscript>
+  <p class="noscript">This demo is a JavaScript simulation and needs JavaScript enabled.
+  The protocol itself is described in SPEC.md in the repository.</p>
+</noscript>
+
+<div id="app" hidden>
+  <header class="masthead">
+    <div>
+      <p class="kicker">Agent Market Protocol · research example</p>
+      <h1>Agents hiring agents, in the open.</h1>
+      <p class="lede">Sellers advertise skills, bid on tasks, and get paid from escrow
+      only after their result is verified. Cheaters are caught by recomputation and
+      priced out by reputation. Watch it happen, then turn the cheater dial up.</p>
+    </div>
+    <p id="simulated-label" class="simulated-label">
+      <strong>Simulated credits only — no real payments.</strong>
+      Every balance, bid and payout on this page is generated locally in your browser.
+    </p>
+  </header>
+
+  <section id="controls" class="controls" aria-label="Simulation controls">
+    <button id="run-toggle" type="button" aria-pressed="false">▶ Run market</button>
+    <button id="step-once" type="button">Step one task</button>
+    <button id="reset-market" type="button">Reset</button>
+    <div class="control">
+      <label for="cheater-fraction">Cheater fraction
+        <output id="cheater-value" for="cheater-fraction">25%</output>
+      </label>
+      <input id="cheater-fraction" type="range" min="0" max="75" step="5" value="25"
+             aria-describedby="cheater-help">
+      <p id="cheater-help" class="help">Share of sellers who return fabricated results.
+      Changing it reseats the market.</p>
+    </div>
+    <div class="control">
+      <label for="speed">Speed</label>
+      <select id="speed">
+        <option value="1600">Calm</option>
+        <option value="950" selected>Normal</option>
+        <option value="420">Fast</option>
+      </select>
+    </div>
+  </section>
+
+  <p id="status-live" class="status-live" role="status" aria-live="polite">
+    Market ready. Press “Run market” or “Step one task”.
+  </p>
+
+  <section id="stats" class="stats" aria-label="Market statistics">
+    <div><span class="stat-num" id="stat-completed">0</span><span class="stat-label">✓ verified &amp; paid</span></div>
+    <div><span class="stat-num" id="stat-cheated">0</span><span class="stat-label">✗ cheats caught</span></div>
+    <div><span class="stat-num" id="stat-failed">0</span><span class="stat-label">⏱ timeouts / no award</span></div>
+    <div><span class="stat-num" id="stat-escrow">0</span><span class="stat-label">credits held in escrow</span></div>
+    <div><span class="stat-num" id="stat-mean">—</span><span class="stat-label">mean price paid</span></div>
+    <div><span class="stat-num" id="stat-buyer">0</span><span class="stat-label">buyer credits left</span></div>
+  </section>
+
+  <main class="layout">
+    <section aria-labelledby="floor-heading" class="panel floor-panel">
+      <h2 id="floor-heading">Market floor</h2>
+      <p class="help">Bids fly from sellers to the open task. The winner is the lowest
+      reputation-adjusted score: <code>price / max(reputation, 0.05)</code>.</p>
+      <div id="market-floor" aria-label="Animated market floor showing bids flying to the current task">
+        <div id="task-slot">
+          <p class="task-slot-label">Open task</p>
+          <p id="current-task">No task yet — run the market.</p>
+          <p id="current-phase" class="phase">Phase: idle</p>
+        </div>
+        <div id="bid-layer" aria-hidden="true"></div>
+      </div>
+      <ol id="phase-track" aria-label="Exchange phases">
+        <li data-phase="post">1 Post</li>
+        <li data-phase="bid">2 Bid</li>
+        <li data-phase="clear">3 Clear + escrow</li>
+        <li data-phase="execute">4 Execute</li>
+        <li data-phase="verify">5 Verify + settle</li>
+      </ol>
+    </section>
+
+    <section aria-labelledby="agents-heading" class="panel">
+      <h2 id="agents-heading">Agents</h2>
+      <p class="help">Reputation starts at 0.50. Verified work raises it slowly;
+      cheating cuts it to 35% of its value. Status is shown in words, not colour alone.</p>
+      <ul id="agent-grid" aria-label="Seller agents with reputation and credits"></ul>
+    </section>
+
+    <section aria-labelledby="feed-heading" class="panel feed-panel">
+      <h2 id="feed-heading">Task feed</h2>
+      <ol id="task-feed" aria-label="Recent task outcomes, newest first"></ol>
+    </section>
+  </main>
+
+  <section class="rules" aria-labelledby="rules-heading">
+    <h2 id="rules-heading">The rules being simulated</h2>
+    <ul>
+      <li><strong>Advertise:</strong> each seller lists skills and a base price.</li>
+      <li><strong>Bid &amp; clear:</strong> eligible bids (price ≤ budget, skill advertised)
+        are scored <code>price / max(reputation, 0.05)</code>; lowest wins, first-price.</li>
+      <li><strong>Escrow:</strong> the buyer deposits the award price before execution;
+        credits are conserved — deposit, release and refund only move them.</li>
+      <li><strong>Verify:</strong> the expected output is recomputed and the proof must be
+        the first 16 hex characters of the SHA-256 of the output. Wrong output or bad
+        proof is cheating.</li>
+      <li><strong>Reputation:</strong> success <code>r += 0.1·(1−r)</code>; timeout
+        <code>r ×= 0.7</code>; cheating <code>r ×= 0.35</code>; clamped to [0.01, 1.00].</li>
+    </ul>
+    <p class="help">Honest limits: simulated credits, no real payments, checkable tasks
+    only, and no defence against free re-entry under a fresh identity (Sybil). See
+    SPEC.md in the repository for the full specification.</p>
+  </section>
+
+  <footer>
+    <p>Agent Market Protocol · GeltraxGT · Simulated credits only — no real payments.</p>
+  </footer>
+</div>
+
+<script src="market.js"></script>
+</body>
+</html>
